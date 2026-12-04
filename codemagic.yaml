@@ -22,10 +22,9 @@ workflows:
         script: |
           flutter analyze || true
 
-      - name: Install CocoaPods
-        working_directory: mobile/ios
+      - name: Flutter precache iOS
         script: |
-          pod install --repo-update
+          flutter precache --ios
 
       - name: Build iOS (no code signing)
         working_directory: mobile
