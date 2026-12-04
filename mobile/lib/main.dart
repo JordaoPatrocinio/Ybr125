@@ -323,15 +323,15 @@ class _IgnitionButtonState extends State<_IgnitionButton> {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Icon(
-                  Icons.power_settings_new_rounded,
-                  size: 68,
+                  Icons.vpn_key_rounded,
+                  size: 58,
                   color: on ? Colors.white : _P.mute,
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  'IGNITION',
+                  'CONTATO',
                   style: GoogleFonts.rajdhani(
-                    fontSize: 22,
+                    fontSize: 24,
                     fontWeight: FontWeight.w700,
                     letterSpacing: 5,
                     color: on ? Colors.white : _P.text,
@@ -340,7 +340,7 @@ class _IgnitionButtonState extends State<_IgnitionButton> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  on ? 'RUNNING' : 'TAP TO START',
+                  on ? 'CHAVE LIGADA' : 'TOQUE PARA ATIVAR',
                   style: GoogleFonts.rajdhani(
                     fontSize: 11,
                     fontWeight: FontWeight.w500,
@@ -350,6 +350,18 @@ class _IgnitionButtonState extends State<_IgnitionButton> {
                         : _P.mute,
                   ),
                 ),
+                if (on) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    'pedale para ligar',
+                    style: GoogleFonts.inter(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w400,
+                      color: Colors.white.withValues(alpha: 0.6),
+                      letterSpacing: 0.5,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
