@@ -1,0 +1,64 @@
+workflows:
+  ios-unsigned:
+    name: iOS unsigned (for Sideloadly)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Flutter version
+        script: |
+          flutter --version
+
+      - name: Flutter pub get
+        working_directory: mobile
+        script: |
+          flutter pub get
+
+      - name: Flutter analyze
+        working_directory: mobile
+        script: |
+          flutter analyze || true
+
+      - name: Install CocoaPods
+        working_directory: mobile/ios
+        script: |
+          pod install --repo-update
+
+      - name: Build iOS (no code signing)
+        working_directory: mobile
+        script: |
+          flutter build ios --release --no-codesign
+
+      - name: Package unsigned IPA
+        working_directory: mobile
+        script: |
+          set -e
+          APP_PATH="build/ios/iphoneos/Runner.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Runner.app nao encontrado em $APP_PATH"
+            ls -la build/ios/iphoneos/ || true
+            exit 1
+          fi
+          mkdir -p build/ios/ipa/Payload
+          cp -R "$APP_PATH" build/ios/ipa/Payload/
+          cd build/ios/ipa
+          zip -qr ../YBR125-unsigned.ipa Payload
+          cd ../../..
+          ls -la build/ios/YBR125-unsigned.ipa
+
+    artifacts:
+      - mobile/build/ios/YBR125-unsigned.ipa
+      - mobile/build/ios/iphoneos/Runner.app
+      - /tmp/xcodebuild_logs/*.log
+      - flutter_drive.log
+
+    publishing:
+      email:
+        recipients:
+          - jordaocompras0@gmail.com
+        notify:
+          success: true
+          failure: true
