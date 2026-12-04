@@ -1,7 +1,23 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'ble_manager.dart';
+
+// Paleta: painel de instrumentos de moto a noite
+class _P {
+  static const bg       = Color(0xFF0C0D10);
+  static const panel    = Color(0xFF14161B);
+  static const steel    = Color(0xFF2A2F38);
+  static const mute     = Color(0xFF6B7280);
+  static const text     = Color(0xFFE8EAED);
+  static const ignOn    = Color(0xFFE11D2E);  // ignicao ativa (vermelho sinal)
+  static const ignGlow  = Color(0x66E11D2E);
+  static const warmOn   = Color(0xFFFFB84A);  // farol auxiliar (ambar tungstenio)
+  static const warmGlow = Color(0x44FFB84A);
+  static const ok       = Color(0xFF34D399);
+}
 
 void main() {
   runApp(const YbrApp());
@@ -12,15 +28,21 @@ class YbrApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final base = ThemeData.dark(useMaterial3: true);
     return MaterialApp(
-      title: 'YBR125',
+      title: 'YBR 125',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFFE63946),
-          brightness: Brightness.dark,
+      theme: base.copyWith(
+        scaffoldBackgroundColor: _P.bg,
+        colorScheme: const ColorScheme.dark(
+          surface: _P.bg,
+          primary: _P.ignOn,
+          secondary: _P.warmOn,
         ),
-        useMaterial3: true,
+        textTheme: GoogleFonts.interTextTheme(base.textTheme).apply(
+          bodyColor: _P.text,
+          displayColor: _P.text,
+        ),
       ),
       home: const HomeScreen(),
     );
@@ -51,7 +73,6 @@ class _HomeScreenState extends State<HomeScreen> {
         Permission.locationWhenInUse,
       ].request();
     }
-    // iOS pede permissao sozinho na primeira operacao BLE.
   }
 
   void _onChanged() => setState(() {});
@@ -63,68 +84,67 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
+  bool get _connected => ble.status == BleStatus.connected;
+  bool get _busy => ble.status == BleStatus.scanning || ble.status == BleStatus.connecting;
+
+  void _toggleIgnition() {
+    HapticFeedback.mediumImpact();
+    ble.toggleK1();
+  }
+
+  void _toggleAux() {
+    HapticFeedback.lightImpact();
+    ble.toggleK2();
+  }
+
+  void _onConnectTap() {
+    if (_connected) {
+      ble.disconnect();
+    } else {
+      ble.startScanAndConnect();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final connected = ble.status == BleStatus.connected;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('YBR125'),
-        actions: [
-          IconButton(
-            tooltip: connected ? 'Desconectar' : 'Conectar',
-            icon: Icon(connected ? Icons.bluetooth_connected : Icons.bluetooth_searching),
-            onPressed: () {
-              if (connected) {
-                ble.disconnect();
-              } else {
-                ble.startScanAndConnect();
-              }
-            },
-          ),
-        ],
-      ),
-      body: Padding(
-        padding: const EdgeInsets.all(24),
+      body: SafeArea(
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _StatusCard(status: ble.status, error: ble.lastError),
-            const SizedBox(height: 24),
-            _BigToggle(
-              label: 'IGNICAO',
-              sublabel: 'K1 - linha pos-chave',
-              on: ble.k1On,
-              enabled: connected,
-              onTap: ble.toggleK1,
-              color: const Color(0xFFE63946),
+            _TopStrip(
+              status: ble.status,
+              onConnectTap: _onConnectTap,
             ),
-            const SizedBox(height: 16),
-            _BigToggle(
-              label: 'ILUMINACAO',
-              sublabel: 'K2 - farol auxiliar',
-              on: ble.k2On,
-              enabled: connected,
-              onTap: ble.toggleK2,
-              color: const Color(0xFF457B9D),
-            ),
-            const Spacer(),
-            if (!connected)
-              FilledButton.tonal(
-                onPressed: ble.status == BleStatus.scanning || ble.status == BleStatus.connecting
-                    ? null
-                    : ble.startScanAndConnect,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  child: Text(
-                    ble.status == BleStatus.scanning
-                        ? 'Procurando YBR125...'
-                        : ble.status == BleStatus.connecting
-                            ? 'Conectando...'
-                            : 'Conectar',
-                    style: const TextStyle(fontSize: 18),
-                  ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(28, 8, 28, 24),
+                child: Column(
+                  children: [
+                    const Spacer(flex: 2),
+                    _IgnitionButton(
+                      on: ble.k1On,
+                      enabled: _connected,
+                      onTap: _toggleIgnition,
+                    ),
+                    const Spacer(flex: 2),
+                    _HairlineDivider(),
+                    const SizedBox(height: 28),
+                    _AuxLightSwitch(
+                      on: ble.k2On,
+                      enabled: _connected,
+                      onTap: _toggleAux,
+                    ),
+                    const Spacer(flex: 3),
+                    _BottomStatus(
+                      status: ble.status,
+                      error: ble.lastError,
+                      busy: _busy,
+                      onConnect: _onConnectTap,
+                    ),
+                  ],
                 ),
               ),
+            ),
           ],
         ),
       ),
@@ -132,43 +152,98 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-class _StatusCard extends StatelessWidget {
+// ---------------------------------------------------------------------------
+// Top strip (sem AppBar, slim, wordmark + BT)
+// ---------------------------------------------------------------------------
+class _TopStrip extends StatelessWidget {
   final BleStatus status;
-  final String?  error;
-  const _StatusCard({required this.status, required this.error});
+  final VoidCallback onConnectTap;
+  const _TopStrip({required this.status, required this.onConnectTap});
 
   @override
   Widget build(BuildContext context) {
-    final (label, color, icon) = switch (status) {
-      BleStatus.connected    => ('Conectado',       Colors.greenAccent, Icons.check_circle),
-      BleStatus.scanning     => ('Escaneando...',   Colors.amberAccent, Icons.radar),
-      BleStatus.connecting   => ('Conectando...',   Colors.amberAccent, Icons.sync),
-      BleStatus.disconnected => ('Desconectado',    Colors.grey,        Icons.bluetooth_disabled),
-      BleStatus.error        => ('Erro',            Colors.redAccent,   Icons.error),
-      BleStatus.idle         => ('Pronto',          Colors.grey,        Icons.bluetooth),
-    };
+    final connected = status == BleStatus.connected;
+    final busy = status == BleStatus.scanning || status == BleStatus.connecting;
+
     return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withValues(alpha: 0.4)),
-      ),
+      padding: const EdgeInsets.fromLTRB(28, 18, 20, 18),
       child: Row(
         children: [
-          Icon(icon, color: color),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label, style: TextStyle(color: color, fontWeight: FontWeight.w600, fontSize: 16)),
-                if (error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text(error!, style: const TextStyle(fontSize: 12, color: Colors.white70)),
+          Text(
+            'YBR',
+            style: GoogleFonts.rajdhani(
+              fontSize: 26,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 6,
+              color: _P.text,
+              height: 1,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Container(
+            width: 6, height: 6,
+            margin: const EdgeInsets.only(top: 2),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: _P.ignOn,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            '125',
+            style: GoogleFonts.rajdhani(
+              fontSize: 26,
+              fontWeight: FontWeight.w400,
+              letterSpacing: 6,
+              color: _P.mute,
+              height: 1,
+            ),
+          ),
+          const Spacer(),
+          GestureDetector(
+            onTap: onConnectTap,
+            behavior: HitTestBehavior.opaque,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: _P.panel,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: connected ? _P.ok : _P.steel,
+                  width: 1,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (busy)
+                    SizedBox(
+                      width: 10, height: 10,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 1.5,
+                        color: _P.mute,
+                      ),
+                    )
+                  else
+                    Container(
+                      width: 8, height: 8,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: connected ? _P.ok : _P.mute,
+                      ),
+                    ),
+                  const SizedBox(width: 8),
+                  Text(
+                    connected ? 'LINKED' : (busy ? 'LINKING' : 'OFFLINE'),
+                    style: GoogleFonts.rajdhani(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 2.5,
+                      color: connected ? _P.ok : _P.mute,
+                    ),
                   ),
-              ],
+                ],
+              ),
             ),
           ),
         ],
@@ -177,61 +252,301 @@ class _StatusCard extends StatelessWidget {
   }
 }
 
-class _BigToggle extends StatelessWidget {
-  final String label, sublabel;
-  final bool   on, enabled;
+// ---------------------------------------------------------------------------
+// Ignicao: botao redondo grande, estilo start de moto
+// ---------------------------------------------------------------------------
+class _IgnitionButton extends StatefulWidget {
+  final bool on, enabled;
   final VoidCallback onTap;
-  final Color  color;
-  const _BigToggle({
-    required this.label,
-    required this.sublabel,
-    required this.on,
-    required this.enabled,
-    required this.onTap,
-    required this.color,
-  });
+  const _IgnitionButton({required this.on, required this.enabled, required this.onTap});
+  @override
+  State<_IgnitionButton> createState() => _IgnitionButtonState();
+}
+
+class _IgnitionButtonState extends State<_IgnitionButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    const double size = 240;
+    final on = widget.on;
+    final enabled = widget.enabled;
+
+    return GestureDetector(
+      onTapDown:   enabled ? (_) => setState(() => _pressed = true) : null,
+      onTapUp:     enabled ? (_) => setState(() => _pressed = false) : null,
+      onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
+      onTap:       enabled ? widget.onTap : null,
+      child: AnimatedScale(
+        scale: _pressed ? 0.97 : 1.0,
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOut,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: on
+                ? RadialGradient(
+                    colors: [
+                      _P.ignOn,
+                      _P.ignOn.withValues(alpha: 0.85),
+                    ],
+                    stops: const [0.4, 1.0],
+                  )
+                : RadialGradient(
+                    colors: [
+                      _P.panel,
+                      const Color(0xFF0E1014),
+                    ],
+                  ),
+            border: Border.all(
+              color: on ? _P.ignOn : _P.steel,
+              width: 2,
+            ),
+            boxShadow: [
+              if (on) ...[
+                BoxShadow(color: _P.ignGlow, blurRadius: 80, spreadRadius: 6),
+                BoxShadow(color: _P.ignGlow, blurRadius: 32, spreadRadius: 2),
+              ] else
+                const BoxShadow(
+                  color: Colors.black,
+                  blurRadius: 24,
+                  offset: Offset(0, 8),
+                ),
+            ],
+          ),
+          child: Opacity(
+            opacity: enabled ? 1.0 : 0.35,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.power_settings_new_rounded,
+                  size: 68,
+                  color: on ? Colors.white : _P.mute,
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  'IGNITION',
+                  style: GoogleFonts.rajdhani(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 5,
+                    color: on ? Colors.white : _P.text,
+                    height: 1,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  on ? 'RUNNING' : 'TAP TO START',
+                  style: GoogleFonts.rajdhani(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: 3,
+                    color: on
+                        ? Colors.white.withValues(alpha: 0.75)
+                        : _P.mute,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Farol auxiliar: switch estilo pill horizontal, com lampada indicadora
+// ---------------------------------------------------------------------------
+class _AuxLightSwitch extends StatelessWidget {
+  final bool on, enabled;
+  final VoidCallback onTap;
+  const _AuxLightSwitch({required this.on, required this.enabled, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
     return Opacity(
       opacity: enabled ? 1.0 : 0.4,
-      child: InkWell(
+      child: GestureDetector(
         onTap: enabled ? onTap : null,
-        borderRadius: BorderRadius.circular(16),
+        behavior: HitTestBehavior.opaque,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 20),
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 20),
           decoration: BoxDecoration(
-            color: on ? color : color.withValues(alpha: 0.15),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: color, width: 2),
+            color: _P.panel,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: on ? _P.warmOn : _P.steel,
+              width: 1.5,
+            ),
+            boxShadow: on
+                ? [BoxShadow(color: _P.warmGlow, blurRadius: 28, spreadRadius: -2)]
+                : null,
           ),
           child: Row(
             children: [
-              Icon(on ? Icons.power : Icons.power_off, size: 40,
-                   color: on ? Colors.white : color),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(label, style: TextStyle(
-                      fontSize: 22, fontWeight: FontWeight.w700,
-                      color: on ? Colors.white : color,
-                    )),
-                    Text(sublabel, style: TextStyle(
-                      fontSize: 12,
-                      color: on ? Colors.white70 : color.withValues(alpha: 0.7),
-                    )),
-                  ],
+              // Lampada indicadora (esquerda)
+              Container(
+                width: 16, height: 16,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: on ? _P.warmOn : _P.steel,
+                  boxShadow: on
+                      ? [BoxShadow(color: _P.warmOn, blurRadius: 12, spreadRadius: 1)]
+                      : null,
                 ),
               ),
-              Switch(value: on, onChanged: enabled ? (_) => onTap() : null,
-                     activeThumbColor: Colors.white),
+              const SizedBox(width: 16),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'AUX LIGHT',
+                    style: GoogleFonts.rajdhani(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 3,
+                      color: _P.text,
+                      height: 1.1,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'farol auxiliar',
+                    style: GoogleFonts.inter(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w400,
+                      color: _P.mute,
+                      height: 1,
+                    ),
+                  ),
+                ],
+              ),
+              const Spacer(),
+              Text(
+                on ? 'ON' : 'OFF',
+                style: GoogleFonts.rajdhani(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 3,
+                  color: on ? _P.warmOn : _P.mute,
+                ),
+              ),
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Divisor fino com acento central (hairline motorcycle-dash style)
+// ---------------------------------------------------------------------------
+class _HairlineDivider extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(child: Container(height: 1, color: _P.steel)),
+        Container(
+          width: 4, height: 4,
+          margin: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: const BoxDecoration(
+            shape: BoxShape.circle,
+            color: _P.steel,
+          ),
+        ),
+        Expanded(child: Container(height: 1, color: _P.steel)),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Status rodape: linha discreta quando conectado, CTA quando offline
+// ---------------------------------------------------------------------------
+class _BottomStatus extends StatelessWidget {
+  final BleStatus status;
+  final String? error;
+  final bool busy;
+  final VoidCallback onConnect;
+  const _BottomStatus({
+    required this.status,
+    required this.error,
+    required this.busy,
+    required this.onConnect,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (status == BleStatus.connected) {
+      return Text(
+        'Conectado  ·  YBR125',
+        style: GoogleFonts.inter(
+          fontSize: 11,
+          fontWeight: FontWeight.w400,
+          color: _P.mute,
+          letterSpacing: 1,
+        ),
+      );
+    }
+
+    final label = switch (status) {
+      BleStatus.scanning   => 'Procurando YBR125',
+      BleStatus.connecting => 'Conectando',
+      BleStatus.error      => error ?? 'Erro de conexao',
+      _                    => 'Toque para conectar a YBR125',
+    };
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        GestureDetector(
+          onTap: busy ? null : onConnect,
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 18),
+            decoration: BoxDecoration(
+              color: _P.panel,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: _P.steel),
+            ),
+            child: Center(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (busy) ...[
+                    SizedBox(
+                      width: 14, height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 1.6, color: _P.mute,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                  Text(
+                    label,
+                    style: GoogleFonts.rajdhani(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 2,
+                      color: status == BleStatus.error ? _P.ignOn : _P.text,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

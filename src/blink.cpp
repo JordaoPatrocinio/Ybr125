@@ -5,7 +5,7 @@
 
 namespace {
 constexpr uint32_t PERIOD_MS = 500;
-bool     s_enabled  = true;
+bool     s_enabled  = false;
 bool     s_phase    = false;
 uint32_t s_lastTick = 0;
 }
