@@ -10,8 +10,9 @@ struct Channel {
 };
 
 Channel g[static_cast<size_t>(Relay::COUNT)] = {
-  { PIN_K1, "K1(aux_line)",   RelayState::OFF },
+  { PIN_K1, "K1(contato)",   RelayState::OFF },
   { PIN_K2, "K2(aux_lights)", RelayState::OFF },
+  { PIN_K3, "K3(arranque)",  RelayState::OFF },
 };
 
 inline void apply(const Channel& c) {

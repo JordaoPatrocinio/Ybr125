@@ -6,6 +6,7 @@
 #include "telemetry.h"
 #include "blink.h"
 #include "comms.h"
+#include "ignition.h"
 
 // ----- Ganchos Fase 2 restantes (reservados) -----
 // #include "storage.h"   // NVS / Preferences
@@ -21,6 +22,7 @@ void setup() {
   blinkInit();
   safetyInit();
   telemetryInit();
+  ignitionInit();
   commsInit();
 
   Serial.println("[boot] pronto. short-press=K1  long-press=toggle blink K2  (BLE ativo)");
@@ -32,11 +34,12 @@ void loop() {
   safetyTick(now);
   blinkTick(now);
   telemetryTick(now);
+  ignitionTick(now);
   commsTick(now);
 
   switch (inputsPoll(now)) {
-    case BtnEvent::ShortPress: relayToggle(Relay::K1); break;
-    case BtnEvent::LongPress:  blinkToggleMode();      break;
-    case BtnEvent::None:                                break;
+    case BtnEvent::ShortPress: ignitionStart();   break;  // bancada: BOOT = ligar moto
+    case BtnEvent::LongPress:  blinkToggleMode(); break;
+    case BtnEvent::None:                           break;
   }
 }

@@ -3,22 +3,25 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
 // UUIDs devem bater exatamente com os definidos em src/comms.cpp do ESP32.
-const String kSvcUuid  = 'aabb0001-c0de-face-cafe-f0f0f0f0f0f0';
-const String kK1Uuid   = 'aabb0011-c0de-face-cafe-f0f0f0f0f0f0';
-const String kK2Uuid   = 'aabb0012-c0de-face-cafe-f0f0f0f0f0f0';
-const String kDevName  = 'YBR125';
+const String kSvcUuid   = 'aabb0001-c0de-face-cafe-f0f0f0f0f0f0';
+const String kK1Uuid    = 'aabb0011-c0de-face-cafe-f0f0f0f0f0f0';
+const String kK2Uuid    = 'aabb0012-c0de-face-cafe-f0f0f0f0f0f0';
+const String kStartUuid = 'aabb0013-c0de-face-cafe-f0f0f0f0f0f0';
+const String kDevName   = 'YBR125';
 
 enum BleStatus { idle, scanning, connecting, connected, disconnected, error }
 
 class BleManager extends ChangeNotifier {
   BleStatus status = BleStatus.idle;
   String?   lastError;
-  bool      k1On = false;
-  bool      k2On = false;
+  bool      k1On      = false;   // contato
+  bool      k2On      = false;   // farol aux
+  bool      cranking  = false;   // sequencia de partida em andamento
 
-  BluetoothDevice?        _device;
+  BluetoothDevice?         _device;
   BluetoothCharacteristic? _k1;
   BluetoothCharacteristic? _k2;
+  BluetoothCharacteristic? _start;
   StreamSubscription?     _scanSub;
   StreamSubscription?     _connSub;
   final List<StreamSubscription> _notifySubs = [];
@@ -74,16 +77,18 @@ class BleManager extends ChangeNotifier {
       );
       for (final c in svc.characteristics) {
         final id = c.uuid.str128.toLowerCase();
-        if (id == kK1Uuid) _k1 = c;
-        if (id == kK2Uuid) _k2 = c;
+        if (id == kK1Uuid)    _k1    = c;
+        if (id == kK2Uuid)    _k2    = c;
+        if (id == kStartUuid) _start = c;
       }
-      if (_k1 == null || _k2 == null) {
-        throw 'Caracteristicas K1/K2 nao encontradas';
+      if (_k1 == null || _k2 == null || _start == null) {
+        throw 'Caracteristicas (K1/K2/START) nao encontradas';
       }
 
       // Habilita notify + estado inicial
-      await _subscribeAndRead(_k1!, (b) { k1On = b; notifyListeners(); });
-      await _subscribeAndRead(_k2!, (b) { k2On = b; notifyListeners(); });
+      await _subscribeAndRead(_k1!,    (b) { k1On     = b; notifyListeners(); });
+      await _subscribeAndRead(_k2!,    (b) { k2On     = b; notifyListeners(); });
+      await _subscribeAndRead(_start!, (b) { cranking = b; notifyListeners(); });
 
       _setStatus(BleStatus.connected);
     } catch (e) {
@@ -112,6 +117,15 @@ class BleManager extends ChangeNotifier {
   Future<void> toggleK1()     => setK1(!k1On);
   Future<void> toggleK2()     => setK2(!k2On);
 
+  /// Dispara a sequencia de partida (contato warmup + crank 1.5s).
+  Future<void> startEngine()  => _write(_start, true);
+
+  /// Aborta a sequencia (corta o rele de arranque imediatamente).
+  Future<void> abortStart()   => _write(_start, false);
+
+  /// Desliga o contato (K1 OFF) — "desligar moto".
+  Future<void> killEngine()   => setK1(false);
+
   Future<void> _write(BluetoothCharacteristic? c, bool on) async {
     if (c == null || status != BleStatus.connected) return;
     try {
@@ -133,12 +147,14 @@ class BleManager extends ChangeNotifier {
     _device = null;
     _k1 = null;
     _k2 = null;
+    _start = null;
     if (status != BleStatus.error) _setStatus(BleStatus.idle);
   }
 
   void _onDisconnected() {
-    k1On = false;
-    k2On = false;
+    k1On     = false;
+    k2On     = false;
+    cranking = false;
     _setStatus(BleStatus.disconnected);
   }
 

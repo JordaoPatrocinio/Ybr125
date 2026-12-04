@@ -4,6 +4,7 @@
 #include <esp_bt.h>
 #include "relays.h"
 #include "blink.h"
+#include "ignition.h"
 
 // Servico BLE customizado para controle dos reles (via NimBLE).
 //   K1 char: write 0x00/0x01 -> rele K1 OFF/ON (linha auxiliar / ignicao)
@@ -12,12 +13,14 @@
 namespace {
 constexpr const char* DEV_NAME     = "YBR125";
 constexpr const char* SERVICE_UUID = "aabb0001-c0de-face-cafe-f0f0f0f0f0f0";
-constexpr const char* CHAR_K1_UUID = "aabb0011-c0de-face-cafe-f0f0f0f0f0f0";
-constexpr const char* CHAR_K2_UUID = "aabb0012-c0de-face-cafe-f0f0f0f0f0f0";
+constexpr const char* CHAR_K1_UUID    = "aabb0011-c0de-face-cafe-f0f0f0f0f0f0";
+constexpr const char* CHAR_K2_UUID    = "aabb0012-c0de-face-cafe-f0f0f0f0f0f0";
+constexpr const char* CHAR_START_UUID = "aabb0013-c0de-face-cafe-f0f0f0f0f0f0";
 
 NimBLEServer*         s_server    = nullptr;
 NimBLECharacteristic* s_charK1    = nullptr;
 NimBLECharacteristic* s_charK2    = nullptr;
+NimBLECharacteristic* s_charStart = nullptr;
 bool                  s_connected = false;
 
 class ServerCb : public NimBLEServerCallbacks {
@@ -50,6 +53,17 @@ class K2Cb : public NimBLECharacteristicCallbacks {
     Serial.printf("[ble] K2 write=%u (pausa blink)\n", (unsigned)b);
     blinkSetEnabled(false);
     relaySet(Relay::K2, b ? RelayState::ON : RelayState::OFF);
+  }
+};
+
+class StartCb : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* c) override {
+    std::string v = c->getValue();
+    if (v.empty()) return;
+    uint8_t b = (uint8_t)v[0];
+    Serial.printf("[ble] START write=%u\n", (unsigned)b);
+    if (b) ignitionStart();
+    else   ignitionAbort();
   }
 };
 } // namespace
@@ -89,6 +103,10 @@ void commsInit() {
   s_charK2->setCallbacks(new K2Cb());
   s_charK2->setValue(&zero, 1);
 
+  s_charStart = svc->createCharacteristic(CHAR_START_UUID, props);
+  s_charStart->setCallbacks(new StartCb());
+  s_charStart->setValue(&zero, 1);
+
   svc->start();
 
   NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
@@ -97,24 +115,27 @@ void commsInit() {
   NimBLEDevice::startAdvertising();
 
   Serial.printf("[ble] advertising como '%s'\n", DEV_NAME);
-  Serial.printf("[ble] svc=%s\n", SERVICE_UUID);
-  Serial.printf("[ble] K1 =%s\n", CHAR_K1_UUID);
-  Serial.printf("[ble] K2 =%s\n", CHAR_K2_UUID);
+  Serial.printf("[ble] svc  =%s\n", SERVICE_UUID);
+  Serial.printf("[ble] K1   =%s (contato)\n",  CHAR_K1_UUID);
+  Serial.printf("[ble] K2   =%s (aux light)\n", CHAR_K2_UUID);
+  Serial.printf("[ble] START=%s (partida)\n",  CHAR_START_UUID);
 }
 
 void commsTick(uint32_t now) {
   // Notifica clientes conectados quando o estado dos reles muda (em qq origem).
-  // Suavizado a cada 500 ms para nao inundar notifies durante o blink de K2.
+  // Suavizado a cada 200 ms para o app ver o cranking em tempo real.
   static uint32_t s_lastNotify = 0;
   static uint8_t  s_lastK1     = 0xFF;
   static uint8_t  s_lastK2     = 0xFF;
+  static uint8_t  s_lastStart  = 0xFF;
 
   if (!s_connected) return;
-  if (now - s_lastNotify < 500) return;
+  if (now - s_lastNotify < 200) return;
   s_lastNotify = now;
 
-  uint8_t k1 = (relayGet(Relay::K1) == RelayState::ON) ? 1 : 0;
-  uint8_t k2 = (relayGet(Relay::K2) == RelayState::ON) ? 1 : 0;
+  uint8_t k1    = (relayGet(Relay::K1) == RelayState::ON) ? 1 : 0;
+  uint8_t k2    = (relayGet(Relay::K2) == RelayState::ON) ? 1 : 0;
+  uint8_t start = ignitionIsCranking() ? 1 : 0;
 
   if (k1 != s_lastK1) {
     s_charK1->setValue(&k1, 1);
@@ -125,5 +146,10 @@ void commsTick(uint32_t now) {
     s_charK2->setValue(&k2, 1);
     s_charK2->notify();
     s_lastK2 = k2;
+  }
+  if (start != s_lastStart) {
+    s_charStart->setValue(&start, 1);
+    s_charStart->notify();
+    s_lastStart = start;
   }
 }

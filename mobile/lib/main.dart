@@ -87,9 +87,16 @@ class _HomeScreenState extends State<HomeScreen> {
   bool get _connected => ble.status == BleStatus.connected;
   bool get _busy => ble.status == BleStatus.scanning || ble.status == BleStatus.connecting;
 
-  void _toggleIgnition() {
-    HapticFeedback.mediumImpact();
-    ble.toggleK1();
+  void _onStartButton() {
+    HapticFeedback.heavyImpact();
+    if (ble.cranking) return;              // ja dando partida
+    if (ble.k1On) { ble.killEngine(); }    // moto ativa -> desligar contato
+    else          { ble.startEngine(); }   // moto parada -> partida
+  }
+
+  void _onCrankAgain() {
+    HapticFeedback.heavyImpact();
+    ble.startEngine();
   }
 
   void _toggleAux() {
@@ -123,9 +130,18 @@ class _HomeScreenState extends State<HomeScreen> {
                     const Spacer(flex: 2),
                     _IgnitionButton(
                       on: ble.k1On,
+                      cranking: ble.cranking,
                       enabled: _connected,
-                      onTap: _toggleIgnition,
+                      onTap: _onStartButton,
                     ),
+                    const SizedBox(height: 18),
+                    if (ble.k1On && !ble.cranking)
+                      _CrankAgainButton(
+                        enabled: _connected,
+                        onTap: _onCrankAgain,
+                      )
+                    else
+                      const SizedBox(height: 44),
                     const Spacer(flex: 2),
                     _HairlineDivider(),
                     const SizedBox(height: 28),
@@ -253,24 +269,47 @@ class _TopStrip extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Ignicao: botao redondo grande, estilo start de moto
+// Botao de partida: estados (off / cranking / running)
+//   off      -> toque dispara contato + arranque (sequencia)
+//   cranking -> animacao pulsante, toques bloqueados
+//   running  -> toque desliga o contato (killswitch)
 // ---------------------------------------------------------------------------
 class _IgnitionButton extends StatefulWidget {
-  final bool on, enabled;
+  final bool on, cranking, enabled;
   final VoidCallback onTap;
-  const _IgnitionButton({required this.on, required this.enabled, required this.onTap});
+  const _IgnitionButton({
+    required this.on,
+    required this.cranking,
+    required this.enabled,
+    required this.onTap,
+  });
   @override
   State<_IgnitionButton> createState() => _IgnitionButtonState();
 }
 
-class _IgnitionButtonState extends State<_IgnitionButton> {
+class _IgnitionButtonState extends State<_IgnitionButton>
+    with SingleTickerProviderStateMixin {
   bool _pressed = false;
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     const double size = 240;
     final on = widget.on;
-    final enabled = widget.enabled;
+    final cranking = widget.cranking;
+    final enabled = widget.enabled && !cranking;
+
+    // cor "viva": vermelho durante cranking (acao em curso) e quando contato ON.
+    final active = on || cranking;
 
     return GestureDetector(
       onTapDown:   enabled ? (_) => setState(() => _pressed = true) : null,
@@ -281,89 +320,137 @@ class _IgnitionButtonState extends State<_IgnitionButton> {
         scale: _pressed ? 0.97 : 1.0,
         duration: const Duration(milliseconds: 120),
         curve: Curves.easeOut,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 220),
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: on
-                ? RadialGradient(
-                    colors: [
-                      _P.ignOn,
-                      _P.ignOn.withValues(alpha: 0.85),
-                    ],
-                    stops: const [0.4, 1.0],
-                  )
-                : RadialGradient(
-                    colors: [
-                      _P.panel,
-                      const Color(0xFF0E1014),
-                    ],
-                  ),
-            border: Border.all(
-              color: on ? _P.ignOn : _P.steel,
-              width: 2,
-            ),
-            boxShadow: [
-              if (on) ...[
-                BoxShadow(color: _P.ignGlow, blurRadius: 80, spreadRadius: 6),
-                BoxShadow(color: _P.ignGlow, blurRadius: 32, spreadRadius: 2),
-              ] else
-                const BoxShadow(
-                  color: Colors.black,
-                  blurRadius: 24,
-                  offset: Offset(0, 8),
+        child: AnimatedBuilder(
+          animation: _pulse,
+          builder: (context, child) {
+            final pulse = cranking ? _pulse.value : 1.0;
+            final glowMult = cranking ? (0.6 + pulse * 0.6) : 1.0;
+            return AnimatedContainer(
+              duration: const Duration(milliseconds: 220),
+              width: size,
+              height: size,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: active
+                    ? RadialGradient(
+                        colors: [
+                          _P.ignOn,
+                          _P.ignOn.withValues(alpha: 0.85),
+                        ],
+                        stops: const [0.4, 1.0],
+                      )
+                    : const RadialGradient(
+                        colors: [_P.panel, Color(0xFF0E1014)],
+                      ),
+                border: Border.all(
+                  color: active ? _P.ignOn : _P.steel,
+                  width: 2,
                 ),
-            ],
-          ),
+                boxShadow: active
+                    ? [
+                        BoxShadow(
+                          color: _P.ignGlow.withValues(alpha: 0.4 * glowMult),
+                          blurRadius: 80 * glowMult,
+                          spreadRadius: 6 * glowMult,
+                        ),
+                      ]
+                    : const [
+                        BoxShadow(
+                          color: Colors.black,
+                          blurRadius: 24,
+                          offset: Offset(0, 8),
+                        ),
+                      ],
+              ),
+              child: child,
+            );
+          },
           child: Opacity(
-            opacity: enabled ? 1.0 : 0.35,
+            opacity: widget.enabled ? 1.0 : 0.35,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Icon(
-                  Icons.vpn_key_rounded,
-                  size: 58,
-                  color: on ? Colors.white : _P.mute,
+                  on ? Icons.power_settings_new_rounded
+                     : cranking ? Icons.autorenew_rounded
+                                : Icons.vpn_key_rounded,
+                  size: 60,
+                  color: (on || cranking) ? Colors.white : _P.mute,
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  'CONTATO',
+                  on       ? 'MOTO ATIVA'
+                  : cranking ? 'PARTINDO'
+                             : 'LIGAR MOTO',
                   style: GoogleFonts.rajdhani(
                     fontSize: 24,
                     fontWeight: FontWeight.w700,
                     letterSpacing: 5,
-                    color: on ? Colors.white : _P.text,
+                    color: (on || cranking) ? Colors.white : _P.text,
                     height: 1,
                   ),
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  on ? 'CHAVE LIGADA' : 'TOQUE PARA ATIVAR',
+                  on       ? 'toque para desligar'
+                  : cranking ? 'arranque ativo'
+                             : 'toque para dar partida',
                   style: GoogleFonts.rajdhani(
                     fontSize: 11,
                     fontWeight: FontWeight.w500,
                     letterSpacing: 3,
-                    color: on
+                    color: (on || cranking)
                         ? Colors.white.withValues(alpha: 0.75)
                         : _P.mute,
                   ),
                 ),
-                if (on) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    'pedale para ligar',
-                    style: GoogleFonts.inter(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w400,
-                      color: Colors.white.withValues(alpha: 0.6),
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                ],
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Botao secundario: "re-dar partida" quando moto ja esta em contato mas
+// nao pegou na primeira tentativa.
+// ---------------------------------------------------------------------------
+class _CrankAgainButton extends StatelessWidget {
+  final bool enabled;
+  final VoidCallback onTap;
+  const _CrankAgainButton({required this.enabled, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Opacity(
+      opacity: enabled ? 1.0 : 0.4,
+      child: GestureDetector(
+        onTap: enabled ? onTap : null,
+        behavior: HitTestBehavior.opaque,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          decoration: BoxDecoration(
+            color: Colors.transparent,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: _P.steel),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.replay_rounded, size: 16, color: _P.mute),
+              const SizedBox(width: 8),
+              Text(
+                'dar partida de novo',
+                style: GoogleFonts.rajdhani(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 2,
+                  color: _P.mute,
+                ),
+              ),
+            ],
           ),
         ),
       ),

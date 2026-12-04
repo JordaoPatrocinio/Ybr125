@@ -6,6 +6,10 @@
 // K2: iluminação auxiliar / farol auxiliar (carga leve).
 constexpr uint8_t PIN_K1 = 26;  // IN1 do módulo
 constexpr uint8_t PIN_K2 = 27;  // IN2 do módulo
+// K3: pulso para a BOBINA do solenoide/rele de partida (~0.5A @ 12V). NUNCA
+// alimenta o motor de arranque direto — este rele so excita a bobina do
+// solenoide de partida, que sim carrega os ~80-150A pro arranque.
+constexpr uint8_t PIN_K3 = 25;  // IN3 do modulo de 4 canais
 
 // ---------- Entrada digital única com debounce ----------
 // BANCADA: reaproveita o botao BOOT da placa (GPIO 0 -> GND quando apertado).
